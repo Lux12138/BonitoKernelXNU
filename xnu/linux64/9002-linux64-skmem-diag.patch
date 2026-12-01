@@ -1,16 +1,12 @@
 --- a/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
 +++ b/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
-@@ -1427,10 +1427,15 @@
+@@ -1427,10 +1427,11 @@
  	IOSKMemoryArray * ma = OSDynamicCast(IOSKMemoryArray, inRef);
  	return ma;
  }
  
  __BEGIN_DECLS
-+#if defined(LINUX64_SKMEM_DIAG)
 +#define SKMV_DIAG(...) DLOG(__VA_ARGS__)
-+#else
-+#define SKMV_DIAG(...) do { } while (0)
-+#endif
  
  void
  IOSKMemoryDestroy(
@@ -60,17 +56,13 @@
  
 --- a/bsd/skywalk/mem/skmem_region.c
 +++ b/bsd/skywalk/mem/skmem_region.c
-@@ -1051,10 +1051,15 @@
+@@ -1051,10 +1051,11 @@
  	}
  }
  
  /*
   * Common routines for skmem_region_{alloc,mirror_alloc}.
-+#if defined(LINUX64_SKMEM_DIAG)
 +#define SKMR_DIAG(...) printf(__VA_ARGS__)
-+#else
-+#define SKMR_DIAG(...) do { } while (0)
-+#endif
   */
  static void *
  skmem_region_alloc_common(struct skmem_region *skr, struct sksegment *sg)
@@ -106,17 +98,13 @@
  
 --- a/bsd/net/skmem_sysctl.c
 +++ b/bsd/net/skmem_sysctl.c
-@@ -26,15 +26,22 @@
+@@ -26,15 +26,18 @@
   * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
   */
  
  #include <sys/sysctl.h>
  
-+#if defined(LINUX64_SKMEM_DIAG)
 +#define SKMS_DIAG(...) printf(__VA_ARGS__)
-+#else
-+#define SKMS_DIAG(...) do { } while (0)
-+#endif
 +
  __private_extern__ void
  skmem_sysctl_init(void)
