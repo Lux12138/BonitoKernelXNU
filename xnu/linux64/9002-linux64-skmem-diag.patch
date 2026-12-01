@@ -1,0 +1,131 @@
+--- a/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
++++ b/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
+@@ -1427,10 +1427,15 @@
+ 	IOSKMemoryArray * ma = OSDynamicCast(IOSKMemoryArray, inRef);
+ 	return ma;
+ }
+ 
+ __BEGIN_DECLS
++#if defined(LINUX64_SKMEM_DIAG)
++#define SKMV_DIAG(...) DLOG(__VA_ARGS__)
++#else
++#define SKMV_DIAG(...) do { } while (0)
++#endif
+ 
+ void
+ IOSKMemoryDestroy(
+ 	IOSKMemoryRef reference )
+ {
+--- a/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
++++ b/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
+@@ -1333,10 +1333,11 @@
+ 		if (!ok) {
+ 			return false;
+ 		}
+ 		fKernelAddr = super::getBytesNoCopy();
+ 		return true;
++		SKMV_DIAG("[skmv] MB.init physget mb=%p fka=%p", this, fKernelAddr);
+ 	} else {
+ 		/*
+ 		 * To create kernel read-only BMD:
+ 		 * 1. init with TASK_NULL (which isn’t mapped anywhere);
+ 		 * 2. then map read-only into kernel_task
+--- a/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
++++ b/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
+@@ -1361,10 +1361,11 @@
+ 		if (fKernelReadOnlyMapping == NULL) {
+ 			return false;
+ 		}
+ 		fKernelAddr = (void *)fKernelReadOnlyMapping->getVirtualAddress();
+ 		assert(fKernelAddr != NULL);
++		SKMV_DIAG("[skmv] MB.init romap mb=%p fka=%p", this, fKernelAddr);
+ 		return true;
+ 	}
+ }
+ 
+ void
+--- a/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
++++ b/iokit/bsddev/skywalk/IOSkywalkSupport.cpp
+@@ -1477,10 +1477,11 @@
+ 	addr = mb->fKernelAddr;
+ 	if (kvaddr) {
+ 		*kvaddr = (mach_vm_address_t)(uintptr_t)addr;
+ 	}
+ 	DLOG("buffer %p, vaddr %p, capacity 0x%llx", mb, addr, capacity);
++	SKMV_DIAG("[skmv] BufferCreate cap=0x%llx mb=%p addr=%p kv=%p", capacity, mb, addr, kvaddr ? *kvaddr : NULL);
+ 
+ fail:
+ 	return mb;
+ }
+ 
+--- a/bsd/skywalk/mem/skmem_region.c
++++ b/bsd/skywalk/mem/skmem_region.c
+@@ -1051,10 +1051,15 @@
+ 	}
+ }
+ 
+ /*
+  * Common routines for skmem_region_{alloc,mirror_alloc}.
++#if defined(LINUX64_SKMEM_DIAG)
++#define SKMR_DIAG(...) printf(__VA_ARGS__)
++#else
++#define SKMR_DIAG(...) do { } while (0)
++#endif
+  */
+ static void *
+ skmem_region_alloc_common(struct skmem_region *skr, struct sksegment *sg)
+ {
+ 	struct sksegment_bkt *sgb;
+--- a/bsd/skywalk/mem/skmem_region.c
++++ b/bsd/skywalk/mem/skmem_region.c
+@@ -1771,10 +1771,11 @@
+ 		return NULL;
+ 	}
+ 
+ 	sg->sg_start = segstart;
+ 	sg->sg_end = (segstart + skr->skr_seg_size);
++	SKMR_DIAG("[skmr] remove skr=%s sg=%p segstart=0x%llx size=0x%llx\n", skr->skr_name, sg, (uint64_t)segstart, (uint64_t)skr->skr_seg_size);
+ 	ASSERT(sg->sg_start != 0 && sg->sg_end != 0);
+ 
+ 	/* mark memory as non-volatile just to be consistent */
+ 	err = IOSKMemoryReclaim(sg->sg_md);
+ 	if (err != kIOReturnSuccess) {
+--- a/bsd/skywalk/mem/skmem_region.c
++++ b/bsd/skywalk/mem/skmem_region.c
+@@ -1063,10 +1063,11 @@
+ 	SKR_LOCK_ASSERT_HELD(skr);
+ 
+ 	ASSERT(sg->sg_md != NULL);
+ 	ASSERT(sg->sg_start != 0 && sg->sg_end != 0);
+ 	addr = (void *)sg->sg_start;
++	SKMR_DIAG("[skmr] alloc_common skr=%s sg=%p start=0x%llx end=0x%llx state=%u md=%p\n", skr->skr_name, sg, (uint64_t)sg->sg_start, (uint64_t)sg->sg_end, (unsigned)sg->sg_state, (void *)sg->sg_md);
+ 	sgb = SKMEM_REGION_HASH(skr, addr);
+ 	ASSERT(sg->sg_link.tqe_next == NULL);
+ 	ASSERT(sg->sg_link.tqe_prev == NULL);
+ 	TAILQ_INSERT_HEAD(&sgb->sgb_head, sg, sg_link);
+ 
+--- a/bsd/net/skmem_sysctl.c
++++ b/bsd/net/skmem_sysctl.c
+@@ -26,15 +26,22 @@
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ 
+ #include <sys/sysctl.h>
+ 
++#if defined(LINUX64_SKMEM_DIAG)
++#define SKMS_DIAG(...) printf(__VA_ARGS__)
++#else
++#define SKMS_DIAG(...) do { } while (0)
++#endif
++
+ __private_extern__ void
+ skmem_sysctl_init(void)
+ {
+ 	// TCP values
+ 	skmem_sysctl *sysctls = skmem_get_sysctls_obj(NULL);
++	SKMS_DIAG("[skms] init sysctls=%p need_version=%d\n", sysctls, SKMEM_SYSCTL_VERSION);
+ 	if (sysctls) {
+ 		sysctls->version = SKMEM_SYSCTL_VERSION;
+ #define X(type, field, default_value) \
+ 	        extern struct sysctl_oid sysctl__net_inet_tcp_##field;                          \
+ 	        sysctls->tcp.field = *(type*)sysctl__net_inet_tcp_##field.oid_arg1;
