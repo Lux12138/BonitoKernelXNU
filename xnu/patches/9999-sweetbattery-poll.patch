@@ -1,0 +1,47 @@
+--- a/iokit/Kernel/arm/SweetBattery.cpp
++++ b/iokit/Kernel/arm/SweetBattery.cpp
+@@ -207,6 +207,18 @@
+ #if defined(SWEET_HOSTED)
+ extern "C" long linux64_host_state(void *buffer, unsigned long size);
+ 
++/* poll period in ms; the hosted path is cheap (a file read), so the default is 3 s */
++static unsigned sweetbat_ms = 3000;
++static void
++sweetbat_setup(void)
++{
++	unsigned v = 0;
++
++	if (PE_parse_boot_argn("sweetbat_ms", &v, sizeof(v)) && v >= 1000 && v <= 60000) {
++		sweetbat_ms = v;
++	}
++}
++
+ /*
+  * LINUX64: the battery is the host's: its state file holds "battery <percent> <external> <charging> <mA> <mV>" (host/initramfs/xnu-state;
+  * mA positive while charging). False when there is none.
+@@ -311,7 +323,7 @@
+ 	SweetBattery *self = OSDynamicCast(SweetBattery, owner);
+ 	if (self && self->fRunning) {
+ 		self->poll();
+-		sender->setTimeoutMS(30000);
++		sender->setTimeoutMS(sweetbat_ms);
+ 	}
+ }
+ 
+@@ -328,6 +340,7 @@
+ #if defined(SWEET_HOSTED)
+ 	fReal = true;		/* LINUX64: polled from the host, no SPMI */
+ #endif
++	sweetbat_setup();
+ 	poll();
+ 	if (fReal) {
+ 		fLoop = IOWorkLoop::workLoop();
+@@ -335,7 +348,7 @@
+ 		if (fLoop && fTimer && fLoop->addEventSource(fTimer) == kIOReturnSuccess) {
+ 			fTimerAdded = true;
+ 			fRunning = true;
+-			fTimer->setTimeoutMS(30000);
++			fTimer->setTimeoutMS(sweetbat_ms);
+ 		} else {
+ 			fReal = false;
+ 			poll();
