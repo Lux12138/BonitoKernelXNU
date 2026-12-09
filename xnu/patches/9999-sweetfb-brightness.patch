@@ -1,0 +1,18 @@
+--- a/iokit/Kernel/arm/SweetFramebuffer.cpp
++++ b/iokit/Kernel/arm/SweetFramebuffer.cpp
+@@ -1382,6 +1382,15 @@
+ 			IOLog("SWEET FB: display %s\n", off ? "off" : "on");
+ 		}
+ 		break;
++	case 79: {	/* nabu: surface iOS brightness setter to the host */
++		uint64_t v0 = (args->scalarInputCount > 0) ? args->scalarInput[0] : 0;
++		uint64_t v1 = (args->scalarInputCount > 1) ? args->scalarInput[1] : 0;
++		char b0[24], b1[24];
++		snprintf(b0, sizeof(b0), "%llx", (unsigned long long)v0);
++		snprintf(b1, sizeof(b1), "%llx", (unsigned long long)v1);
++		IOLog("SWEET BRIGHTNESS: %s %s\n", b0, b1);
++		break;
++	}
+ 	case kSweetFBSwapWait:
+ 	default:
+ 		break;
