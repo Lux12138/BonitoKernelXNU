@@ -1,11 +1,14 @@
 #!/bin/bash
 # Stage nabu_backlight (nablight) into the SWEET hosted XNU tree.
-# dxb runs patches/*.sh from the XNU source root before applying *.patch.
+# dxb runs patches/*.sh from the XNU source root BEFORE applying *.patch,
+# so the hosted channel (bsd/kern/linux64_host.c) does not exist yet here.
 set -euo pipefail
 
 [[ "${MACHINE_CONFIG:-}" == SWEET ]] || exit 0
 [[ "${HOSTED:-}" == "true" ]] || exit 0
-[[ -f bsd/kern/linux64_host.c ]] || { echo "nbl: hosted hostcall missing; skip" >&2; exit 0; }
+[[ -f bsd/dev/sweet_ufs.c && -f bsd/kern/bsd_init.c && -f bsd/conf/files ]] || {
+	echo "nbl: unexpected tree layout; skip" >&2; exit 1;
+}
 [[ -f bsd/dev/nabu_backlight.c ]] && { echo "nbl: already staged"; exit 0; }
 
 cat > bsd/dev/nabu_backlight.c <<'EOF'
