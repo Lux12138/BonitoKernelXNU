@@ -1,128 +1,61 @@
-# BonitoKernelXNU
+# nabu — 小米平板 5（SM8150）托管 XNU / iPadOS 桌面
 
-BonitoKernelXNU is an experiment in running the iOS 16 kernel (XNU, version xnu-8796.141.3) inside Linux on a Google Pixel 3a XL, codenamed "bonito".
-The phone has a Snapdragon 670 processor, an Adreno 615 GPU and 4 GB of memory.
+在小米平板 5（nabu，Snapdragon SM8150-AC）上，以 CachyOS（ARM，Linux）为宿主，通过自研 `fki.ko` / `xnu.ko` 把真实 XNU 内核加载进运行中的 arm64 Linux，运行 iOS(iPadOS) rootfs，并进入可触摸的桌面。路线为「Linux 直驱硬件、iOS 只做使用者」：宿主原生驱动（背光、电量、网络、输入）优先服务 guest，guest 内核冻结为 CI 基线，新能力一律落 ko / 宿主服务 / rootfs 用户态件。
 
-The idea is to let Linux, with its existing drivers, own the phone's hardware, while XNU runs alongside it as a guest that asks Linux for what it needs.
-This follows the approach of [xnulinux](https://github.com/AFK-surf/xnulinux), where two Linux kernel modules, `fki.ko` and `xnu.ko`, load XNU into a running arm64 Linux kernel.
+> 本仓库是 fork `Lux12138/BonitoKernelXNU` 上的 **nabu(SM8150) 真机线**；内核血统见文末。上游 README（Pixel 3a XL / bonito 的原始介绍）已被本页取代。
 
-**This is not a usable system.** It is research in progress.
-
-## Why host XNU inside Linux?
-
-An earlier port, [C03Player/ios-bonito](https://github.com/C03Player/ios-bonito), runs XNU directly on the same phone. It reaches the iOS home screen,
-but every piece of hardware needs a driver written for XNU, which is slow work, and several parts of the phone still do not work there.
-
-A mainline Linux kernel already drives much of this phone. Hosting XNU inside Linux aims to reuse that work. It does not by itself make graphics faster:
-the GPU still has to do the same work. The reasoning, and the compatibility measurements behind it, are in [docs/XNULINUX-EVAL.md](docs/XNULINUX-EVAL.md).
-
-## Where things stand (27 November 2026)
-
-**iOS boots to its home screen on the phone, running inside Linux, and draws on the GPU.** The ported XNU kernel, loaded into the running
-Linux kernel, starts the iOS 16 system from the phone's storage on four processor cores. About 90 seconds after starting, the lock screen is up.
-
-What works, as seen in screenshots and logs from the phone:
-
-- The lock screen, home screen, App Library, Control Center, Settings and Safari's start page, drawn on the Adreno GPU.
-- Touch and the side buttons.
-- About 15 frames per second while swiping. The GPU then runs at its highest rated clock for this chip, so that is the limit now.
-  A frame counter is drawn in the top-left corner.
-- Safari: a test web page served by the phone's Linux side loads and draws.
-- The Settings page for Wi-Fi: it lists the networks the phone's radio hears, and joining a test network works.
-  Joining a real network with a password, and reaching the internet through it, have not been tested yet.
-- The phone's battery level and charging state.
-
-What does not work, or is not there:
-
-- Changes made in iOS are kept in memory only and are lost at reboot. That includes Wi-Fi passwords.
-- The phone has to be started from a computer. Nothing is installed on it.
-- Sound, the cameras, Bluetooth and the mobile network.
-- After scrolling a list, some rows can keep the text of another row.
-- The Photos widget stays black, and several iOS background services crash repeatedly.
-
-The notes on each part are in [docs/GPU-BRIDGE.md](docs/GPU-BRIDGE.md) and [docs/NETWORK.md](docs/NETWORK.md).
-The history of the port is in [docs/PORT-HOSTED.md](docs/PORT-HOSTED.md).
-
-## Trying it
-
-With the phone in its bootloader and the boot image's parts built (see below), this starts iOS without writing anything to the phone:
+## 架构
 
 ```
-host/boot-ios.sh 60
+CachyOS (Linux, ARM)  ──原生驱动──►  面板背光 / 电池 / 网络 / 输入
+        │ fki.ko / xnu.ko（桥）
+        ▼
+guest XNU（iPadOS rootfs，冻结基线 kernel 2a5cc456…）
+        │ 需要内核改动时 → fork 云端最小补丁 CI（hosted=true, macos 13.5, SWEET）
 ```
 
-The number is the minutes after which the phone returns to its bootloader.
+- 宿主内核模块：`w3b3/fki.ko`（含 nablight 背光）、`w3b3/xnu.ko`。
+- guest 侧内核打印经 fki 进宿主 ring；宿主服务据此驱动面板与状态栏。
 
-## What is in this repository
+## 当前状态（2026-12-09）
 
-- `xnu/patches/` holds the XNU patch series from the direct port.
-- `xnu/linux64/` holds the additional patch that makes that kernel run inside Linux. It is applied after the series above. A script next to it records the manual porting edits.
-- `hosted/` holds the `fki.ko` and `xnu.ko` modules, adapted to this kernel.
-- `host/` holds the Linux kernel configuration, the build scripts, the test boot image and the test scripts.
-- `bonito/` holds phone tools, including a USB network bridge, together with the boot shim and iOS userland pieces of the direct port.
-- `docs/` holds the project notes. Several of them describe the direct port.
+已闭环（实测）：进入桌面并可触摸；rootfs 扩到 128 GiB（hfsgrow）；电量计真实值 + 内核 3 s 轮询（guest 显示真实 SOC/mV）；息屏断电（display off → bl_power=4）；背光 ko 化 nablight（默认 80%，sysfs 运行时设）；输入注入器带 1600×2560→1080×2160 缩放、单实例幂等。
 
-## Building and testing
+待验证：亮度滑块（iOS 实际入口＝IOMobileFramebuffer userclient selector 79，补丁已上机，差一次拖滑块取证）；自动锁屏（iOS idle timer 未启动，排查中）；电量插拔跟随延迟；42 张壁纸 PNG 显示。
 
-You need an arm64 Linux machine for the host side. Some scripts default to paths such as `/usb/work/`, which exist on the author's machine.
-Each script names the variables you can set to use your own locations.
+挂起：重力感应（宿主无 IMU 枚举，另立项）；音频（方案 v2 已定稿：AudioServerPlugIn + hostcall PCM，见 `docs/音频接入方案.md`）。
 
-### 1. Build the hosted XNU kernel
+## 目录与文档索引
 
-Run the GitHub Actions workflow, then download the `xnu-kernel` artifact from the finished run:
+- `docs/设备现状-20261209.md` — 当前部署标准态与待验清单（交接用）
+- `docs/IOS16-ROOTFS-128G-hfsgrow-实录.md` — 128 GiB 扩容完整实录（坑/Runbook/回滚）
+- `docs/上板测试纪律.md` — D1–D16 上板测试纪律
+- `docs/操作事故与纪律-20261209.md` — 犯过的蠢事与红线
+- `docs/驱动接入走ko-内核冻结方案.md` — 内核冻结、驱动走 ko 的立项方案
+- `docs/上游驱动批量移植方案.md` — 参考 xnulinux/Bonito 上游驱动批量移植
+- `docs/音频接入方案.md` — 音频接入方案 v2（HAL 插件 + hostcall PCM）
+- `docs/iDroid-研究-20261209.md` — tiann/iDroid 完整评估（外部参考）
+- `docs/工作日志-20261209.md` / `docs/本机8796构建-阶段结论-20261209.md` — 过程记录
+- `scripts/ios-live.sh` / `scripts/evdev-inject.py` — 设备侧标准启动与输入注入
+- `screenshots/` — 设备实拍证据
 
-```
-gh workflow run xnu.yml -f hosted=true
-```
+## 上板与运行
 
-### 2. Build the Linux host kernel
-
-Download the [sdm670-mainline](https://gitlab.com/sdm670-mainline/linux) source at tag `sdm670-v7.3.5_beta2`, unpack it, and run:
-
-```
-SRC=/path/to/source OUT=/path/to/build host/build-mainline.sh
-```
-
-### 3. Build the two kernel modules
-
-```
-make -C /path/to/build M=$PWD/hosted/fki-ko modules
-make -C /path/to/build M=$PWD/hosted/xnu-ko KBUILD_EXTRA_SYMBOLS=$PWD/hosted/fki-ko/Module.symvers modules
+```bash
+# 健康检查（宿主侧）
+ssh nabu@192.168.2.37 'bash /tmp/dev-health-final.sh'
 ```
 
-### 4. Create the test boot image
+部署位置：guest 内核 `/lib/firmware/xnu/kernel.macho`（备份 `.bak-*` 齐）；宿主模块与服务在 `/home/nabu/xh-deploy/`（dispowerd / battd / xnu-brightd / evdev-inject.py）。
 
-```
-HOSTED_KERNEL=/path/to/kernel.development.sweet host/mkboot.sh work/host/linux-hosted.img "reboot=180"
-```
+## 内核补丁（fork 分支，云端 CI 构建）
 
-This step needs some files that are not included here: the AOSP tools `mkbootimg` and `avbtool`, placed under `downloads/`,
-and the GPU firmware from your own phone, whose folder you give in the `GPUFW` variable.
+`xnu/patches/`：`9998-nabu-nbl-stage.sh`、`9999-nabu-nablight.patch`（背光）、`9999-sweetbattery-poll.patch`（电量 3 s）、`9999-sweetfb-brightness.patch`（亮度 sel79）。分支：`nablight` / `batt-ms` / `bright-sel79` / `nbl-cloud`，由 workflow（hosted=true / DEVELOPMENT / SWEET / macos 13.5）构建。
 
-### 5. Run a test
+## 纪律（摘要）
 
-Put the phone in its bootloader, then run the following command, replacing `NAME` with a name for the test:
+单变量实验；禁 flash/erase/写分区，上板只用 `fastboot boot`；运行期禁删/重建 `input.bin`（guest 按 inode 读增量）；判读必须贴当轮日志证据；失败即回点名备份。详见 `docs/上板测试纪律.md` 与 `docs/操作事故与纪律-20261209.md`。
 
-```
-host/hosted-test.sh NAME
-```
+## 血统与许可
 
-The phone's log is saved to `logs/NAME.log`.
-
-## Safety
-
-Use this project at your own risk. It requires a phone with an unlocked bootloader.
-
-- The tests start the image with `fastboot boot`, so nothing is flashed to the phone. They do change the active slot to `a`.
-- The test image returns to the bootloader after a timer expires, and it also uses the processor's hardware watchdog to recover from hangs.
-  If Linux itself hangs very early during startup, you will need to hold the power button.
-- The test image offers a shell **without a password** on the USB network link. Only use it with a computer you trust.
-
-## Licences and credits
-
-No binaries or firmware from Apple, Google or Qualcomm are included.
-
-- The XNU patches modify Apple's XNU and fall under the [Apple Public Source License 2.0](https://opensource.apple.com/license/apsl).
-- The files in `hosted/` and the hosting patch are derived from [AFK-surf/xnulinux](https://github.com/AFK-surf/xnulinux) at commit `cf3399e`.
-  They are licensed under APSL 2.0 or GPL 2.0, as marked in each file.
-- The direct port builds on ios-sweet, ios-flame and other projects, listed in [ATTRIBUTION.md](ATTRIBUTION.md).
+本 fork 源自 `Lux12138/BonitoKernelXNU`（xnu-8796.141.3，hosted on Pixel 3a XL "bonito" 的实验），并在其上扩展 nabu(SM8150) 真机线。上游代码与文档的版权归各自作者；本轮文档、脚本与补丁为项目工作记录。
